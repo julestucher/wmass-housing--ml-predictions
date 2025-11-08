@@ -1,0 +1,135 @@
+---
+title: "Data Cleaning"
+author: "Jules Tucher"
+date: "2025-04-16"
+output: html_document
+---
+```{r}
+# load required packages
+library(tidyverse)
+
+# define cities iterated over
+cities <- c("Amherst", "Easthampton", "Hadley", "Northampton")
+```
+
+```{r}
+# read in all data from API calls
+all_data_file <- file.path(getwd(), "Data", "all_data.RDS")
+
+# if first time reading in, read from subfiles output from data_collection.Rmg
+if(!file.exists(all_data_file)) {
+  all_data <- lapply(cities, function(city) {
+    lapply(list.files(path=file.path(getwd(), "Data"),
+                      pattern=paste0(city, "_housing_.*"),
+                      full.names=T),
+           readRDS) %>%
+    bind_rows(.)}) %>%
+    bind_rows(.)
+  saveRDS(all_data, file.path(all_data_file))
+} else {
+  
+  # otherwise, read in full raw file
+  all_data <- read_rds(all_data_file)
+}
+
+# check out full data set
+dim(all_data)
+names(all_data)
+head(all_data)
+```
+
+```{r}
+# define history event columns to be removed
+history_event_cols <- names(all_data %>% select(matches("history.*event")))
+
+nonmissing_outcome <- all_data %>%
+  # filter out rows missing outcome variable
+  filter(!is.na(lastSalePrice)) %>%
+  # pull number of sales from sale history columns
+  mutate(number_of_sales = rowSums(!is.na(.[history_event_cols]))) %>%
+  select(-matches("^history"))
+names(nonmissing_outcome)
+```
+```{r reshape-and-clean}
+# reshape tax assessment columns from wide to long then find most recent
+tax_columns <- nonmissing_outcome %>%
+  pivot_longer(cols=starts_with("taxAssessments"),
+               names_to = "taxAssessments_variable",
+               names_prefix = "taxAssessments\\.",
+               values_to = "taxAssessments_value") %>%
+  filter(!is.na(taxAssessments_value)) %>%
+  separate_wider_delim(taxAssessments_variable, ".", names=c("taxAssessments_year", "taxAssessments_variable")) %>%
+  filter(taxAssessments_variable != "year") %>%
+  pivot_wider(id_cols = c("id", "taxAssessments_year"),
+              names_from= "taxAssessments_variable",
+              names_glue = "taxAssessments_{taxAssessments_variable}",
+              values_from = "taxAssessments_value") %>%
+  slice_max(order_by=taxAssessments_year, n=1, by=id, with_ties=FALSE)
+
+# reshape property tax columns from wide to long then find most recent
+property_taxes <- nonmissing_outcome %>%
+  select(id, starts_with("propertyTaxes")) %>%
+  pivot_longer(cols=starts_with("propertyTaxes"),
+               names_to = "propertyTaxes_variable",
+               names_prefix = "propertyTaxes\\.",
+               values_to = "propertyTaxes_value") %>%
+  filter(!is.na(propertyTaxes_value)) %>%
+  separate_wider_delim(propertyTaxes_variable, ".", names=c("propertyTaxes_year", "propertyTaxes_variable")) %>%
+  filter(propertyTaxes_variable != "year") %>%
+  pivot_wider(id_cols = c("id", "propertyTaxes_year"),
+              names_from= "propertyTaxes_variable",
+              names_glue = "propertyTaxes_{propertyTaxes_variable}",
+              values_from = "propertyTaxes_value") %>%
+  slice_max(order_by=propertyTaxes_year, n=1, by=id, with_ties=FALSE)
+
+# merge back on to final data
+nonmissing_outcome_reshaped <- nonmissing_outcome %>%
+  select(-starts_with("taxAssessments"), -starts_with("propertyTaxes")) %>%
+  left_join(tax_columns,
+            by="id",
+            relationship="one-to-one") %>%
+  left_join(property_taxes,
+            by="id",
+            relationship="one-to-one")
+
+names(nonmissing_outcome_reshaped)
+```
+
+```{r}
+nonmissing_outcome_clean <- nonmissing_outcome_reshaped %>%
+  # drop columns with PII that we won't use
+  select(-latitude, -longitude, -assessorID, -c(starts_with("owner."), -owner.type), -features.fireplaceType) %>%
+  # convert numeric variables
+  mutate(
+    across(
+      c(yearBuilt, bedrooms, squareFootage, lotSize, bathrooms, features.floorCount, features.roomCount, features.garageSpaces, features.unitCount, lastSalePrice, taxAssessments_year, taxAssessments_land, taxAssessments_improvements, propertyTaxes_year, propertyTaxes_total),
+      as.numeric
+    )
+  ) %>%
+  # convert boolean variables
+  mutate(
+    across(
+      c(ownerOccupied, features.cooling, features.heating, features.garage, features.fireplace, features.pool),
+      ~as.logical(.x) * 1)
+    ) %>%
+  # convert date
+  mutate(lastSaleYear = format(as.Date(lastSaleDate), "%Y")) %>%
+  select(-lastSaleDate) %>%
+  # convert categorical variables
+  mutate(
+    across(
+      where(is.character) & !matches("address") & !ends_with("id"),
+      as.factor
+    )
+  )
+
+# review variable summaries
+summary(nonmissing_outcome_clean)
+```
+
+```{r export-data}
+
+# export data
+write_csv(nonmissing_outcome_clean, file=file.path(getwd(), "Data", "housing_data_final.csv"), col_names=T)
+```
+

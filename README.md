@@ -1,0 +1,2 @@
+# Predicting Home Sale Prices in Western Massachusetts 
+In this project, I collect recent home sale prices and home attributes from RentCast.io and compare the performance of three regression models. The data was collected using an R script `data_collection.Rmd`. Preliminary reshaping and the construction of a file for analysis occurs in `data_cleaning.Rmd`. The model comparison and substance of the Machine Learning for Social Scientists is performed in `data_analysis.ipynb`.

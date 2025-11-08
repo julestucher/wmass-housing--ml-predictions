@@ -1,0 +1,60 @@
+---
+title: "Data Collection"
+author: "Jules Tucher"
+date: "2025-04-15"
+output: html_document
+---
+
+```{r}
+# load required libraries
+library(httr)
+library(tidyverse)
+library(rjson)
+```
+
+```{r}
+
+# define source url for API call
+url <- "https://api.rentcast.io/v1/properties"
+
+# define city to pull properties from
+city <- "Hadley"
+
+# iterate until maximum number of queries
+for (i in 0:4) {
+
+  # define query as per API documentation
+  queryString <- list(
+    city = city,
+    state = "MA",
+    limit = "500",
+    offset = i * 500
+  )
+  
+  # make GET request
+  response <- VERB("GET",
+                   url,
+                   query = queryString,
+                   add_headers('X-Api-Key' = ''),
+                   content_type("application/octet-stream"),
+                   accept("application/json"))
+  
+  # convert JSON text results
+  data<-fromJSON(rawToChar(response$content))
+
+  # convert responses to data frame
+  content_df <- lapply(data, function(.x) as.data.frame(unlist(.x) %>% t())) %>%
+    bind_rows(.)
+  
+  # if maximum requests reach, end
+  if(nrow(content_df) == 0) break
+  
+  # otherwise, save nonempty data file
+  saveRDS(content_df, file.path(getwd(), "Data", paste0(city, "_housing_", i, ".RDS")))
+}
+
+```
+
+
+
+
